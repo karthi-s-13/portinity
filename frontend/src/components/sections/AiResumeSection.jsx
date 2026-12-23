@@ -74,8 +74,11 @@ export default function AiResumeSection() {
   }, []);
 
   const handleLoadHistory = (item) => {
+    const resumeData = item.resume_json
+      ? { ...item.resume_json, experience_level: item.resume_json.experience_level ?? item.experience_level ?? '' }
+      : null;
     setLatexCode(item.latex_code);
-    setStructuredData(item.resume_json);
+    setStructuredData(resumeData);
     setJobDescription(item.job_description);
     setTargetRole(item.target_role || '');
     setExperienceLevel(item.experience_level || '');
@@ -85,7 +88,7 @@ export default function AiResumeSection() {
     }
     
     localStorage.setItem('portinity_last_latex_code', item.latex_code);
-    localStorage.setItem('portinity_last_resume_json', JSON.stringify(item.resume_json));
+    localStorage.setItem('portinity_last_resume_json', JSON.stringify(resumeData));
     
     setActiveStep('review');
     toast(`Loaded resume for ${item.target_role || 'Target Role'}`, 'success');
@@ -175,7 +178,10 @@ export default function AiResumeSection() {
       });
       
       const code = res.data.latex_code;
-      const data = res.data.resume_json || res.data.static_info;
+      const rawData = res.data.resume_json || res.data.static_info;
+      const data = rawData
+        ? { ...rawData, experience_level: rawData.experience_level ?? experienceLevel }
+        : null;
 
       setLatexCode(code);
       setStructuredData(data);

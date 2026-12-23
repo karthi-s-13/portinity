@@ -1,13 +1,16 @@
 import psycopg2
 from rag.rag_engine import get_db, release_db
 
-def get_minimal_classic_limits(user_id: int) -> tuple:
+def get_minimal_classic_limits(user_id: int, experience_level: str = "") -> tuple:
     """
     Queries the database to find the count of experience and projects for the user.
     Dynamically adapts the limits to balance vertical page budget for MinimalClassic template.
     
     Returns: (exp_limit, proj_limit, exp_bullets, proj_bullets)
     """
+    level = (experience_level or "").lower()
+    is_entry_level = "entry" in level or "0-2" in level
+
     conn = get_db()
     exp_count = 0
     proj_count = 0
@@ -30,12 +33,18 @@ def get_minimal_classic_limits(user_id: int) -> tuple:
     except Exception as e:
         print(f"⚠️ Error querying counts in dynamic adaptation: {e}")
         # Default fallback values
-        exp_count = 3
-        proj_count = 3
+        exp_count = 2 if is_entry_level else 3
+        proj_count = 4 if is_entry_level else 3
     finally:
         release_db(conn)
         
     # Dynamic adaptation algorithm to balance the page space:
+    if is_entry_level:
+        exp_limit = min(exp_count, 2)
+        proj_limit = min(proj_count, 4)
+        proj_bullets = "exactly 1" if exp_limit >= 2 else "exactly 2"
+        return exp_limit, proj_limit, "exactly 2", proj_bullets
+
     exp_limit = 3
     proj_limit = 3
     exp_bullets = "exactly 2"

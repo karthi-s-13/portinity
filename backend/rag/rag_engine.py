@@ -281,13 +281,27 @@ def retrieve_categorized_context(user_id: int, job_description: str, category_co
         cur = conn.cursor(cursor_factory=RealDictCursor)
         
         for entity_type, limit in category_counts.items():
-            query = """
-                SELECT id, entity_type, entity_id, title, content, metadata, 1 - (embedding <=> %s::vector) AS similarity
-                FROM user_embeddings
-                WHERE user_id = %s AND entity_type = %s
-                ORDER BY embedding <=> %s::vector ASC
-                LIMIT %s;
-            """
+            if limit <= 0:
+                results_by_category[entity_type] = []
+                continue
+            if entity_type == 'project':
+                query = """
+                    SELECT id, entity_type, entity_id, title, content, metadata, 1 - (embedding <=> %s::vector) AS similarity
+                    FROM user_embeddings
+                    WHERE user_id = %s
+                      AND entity_type = %s
+                      AND COALESCE(TRIM(metadata->>'repo_url'), '') != ''
+                    ORDER BY embedding <=> %s::vector ASC
+                    LIMIT %s;
+                """
+            else:
+                query = """
+                    SELECT id, entity_type, entity_id, title, content, metadata, 1 - (embedding <=> %s::vector) AS similarity
+                    FROM user_embeddings
+                    WHERE user_id = %s AND entity_type = %s
+                    ORDER BY embedding <=> %s::vector ASC
+                    LIMIT %s;
+                """
             cur.execute(query, (jd_emb, user_id, entity_type, jd_emb, limit))
             rows = cur.fetchall()
             results_by_category[entity_type] = rows
@@ -368,21 +382,21 @@ def generate_tailored_resume(
     
     if template_id == "blue-line":
         from prompt_management.adaptations.blue_line import get_blue_line_limits
-        exp_limit, proj_limit, exp_bullets, proj_bullets = get_blue_line_limits(user_id)
+        exp_limit, proj_limit, exp_bullets, proj_bullets = get_blue_line_limits(user_id, experience_level)
     elif template_id == "gray-banner":
         from prompt_management.adaptations.gray_banner import get_gray_banner_limits
-        exp_limit, proj_limit, exp_bullets, proj_bullets = get_gray_banner_limits(user_id)
+        exp_limit, proj_limit, exp_bullets, proj_bullets = get_gray_banner_limits(user_id, experience_level)
     elif template_id == "elegant-beige":
         from prompt_management.adaptations.elegant_beige import get_elegant_beige_limits
-        exp_limit, proj_limit, exp_bullets, proj_bullets = get_elegant_beige_limits(user_id)
+        exp_limit, proj_limit, exp_bullets, proj_bullets = get_elegant_beige_limits(user_id, experience_level)
     elif template_id == "minimal-classic":
         from prompt_management.adaptations.minimal_classic import get_minimal_classic_limits
-        exp_limit, proj_limit, exp_bullets, proj_bullets = get_minimal_classic_limits(user_id)
+        exp_limit, proj_limit, exp_bullets, proj_bullets = get_minimal_classic_limits(user_id, experience_level)
     else:
         level = (experience_level or "").lower()
         if "entry" in level or "0-2" in level:
             exp_limit = 2
-            proj_limit = 3
+            proj_limit = 4
         elif "mid" in level or "2-5" in level:
             exp_limit = 3
             proj_limit = 2
@@ -484,7 +498,7 @@ STRICT COUNT & LENGTH CONSTRAINTS FOR THIS TARGET ROLE ({experience_level or "Ge
         parsed_json = {}
 
     # Merge static info as defaults so header fields are always present
-    final_data = {**static_user_info, **parsed_json}
+    final_data = {**static_user_info, **parsed_json, "experience_level": experience_level or ""}
 
     try:
         print("🎨 Rendering JSON data to LaTeX via Jinja2 template...")

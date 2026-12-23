@@ -23,6 +23,10 @@ export default function MinimalClassicTemplate({ data }) {
   if (!data) return null;
 
   const isDemoData = !!data.isDemo;
+  const level = (data.experience_level || '').toLowerCase();
+  const isEntryLevel = level.includes('entry') || level.includes('0-2');
+  const maxExperiences = isEntryLevel ? 2 : 3;
+  const maxProjects = isEntryLevel ? 4 : 3;
 
   // 1. Create a deep copy/custom object for Minimal Classic constraints
   const cleanedData = { ...data };
@@ -69,7 +73,7 @@ export default function MinimalClassicTemplate({ data }) {
       }
     ];
   }
-  cleanedData.experience = expList.slice(0, 3).map(exp => {
+  cleanedData.experience = expList.slice(0, maxExperiences).map(exp => {
     let bList = exp.bullets || [];
     if (!Array.isArray(bList)) {
       bList = typeof bList === 'string' ? [bList] : [];
@@ -100,15 +104,16 @@ export default function MinimalClassicTemplate({ data }) {
       }
     ];
   }
+  const maxProjBullets = (isEntryLevel && cleanedData.experience.length >= 2) ? 1 : 2;
   cleanedData.projects = projList
     .filter(proj => proj.repo_url && proj.repo_url.trim() !== '')
-    .slice(0, 3)
+    .slice(0, maxProjects)
     .map(proj => {
       let bList = proj.bullets || [];
       if (!Array.isArray(bList)) {
         bList = typeof bList === 'string' ? [bList] : [];
       }
-      const trimmedBullets = bList.slice(0, 2).map(b => {
+      const trimmedBullets = bList.slice(0, maxProjBullets).map(b => {
         const words = b.split(/\s+/).filter(Boolean);
         if (words.length > 18) {
           return words.slice(0, 18).join(' ') + '...';

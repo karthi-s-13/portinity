@@ -7,7 +7,7 @@ LEFT COLUMN CONSTRAINTS:
 
 RIGHT COLUMN CONSTRAINTS:
 - Summary: Strict maximum of 30 words.
-- Experience: Output a maximum of 3 experiences. For each experience, output exactly 2 bullet points. Each bullet point must have a maximum of 10 words.
-- Projects: Output a maximum of 3 projects. IMPORTANT: Only include projects that have a repository URL (GitHub link) - this is mandatory. For each project, output exactly 1 bullet point with a maximum of 10 words.
+- Experience: Follow the exact count and bullet limits specified in the strict count & length constraints above (maximum of 3 experiences; up to 2 for entry-level 0-2 years). Each bullet point must have a maximum of 10 words.
+- Projects: Follow the exact count and bullet limits specified in the strict count & length constraints above (maximum of 4 projects for entry-level 0-2 years; maximum of 3 otherwise). IMPORTANT: Only include projects that have a repository URL (GitHub link) - this is mandatory. For each project, output exactly 1 bullet point with a maximum of 10 words.
 - Achievements: Output a maximum of 3 achievements.
 - Excluded Sections: Do NOT output volunteering, leadership, extracurriculars, or publications.

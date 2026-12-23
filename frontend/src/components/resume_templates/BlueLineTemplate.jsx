@@ -47,6 +47,10 @@ export default function BlueLineTemplate({ data, accentColor = '#1E5AA8', templa
   if (!data) return null;
 
   const isDemoData = !!data.isDemo;
+  const level = (data.experience_level || '').toLowerCase();
+  const isEntryLevel = level.includes('entry') || level.includes('0-2');
+  const maxExperiences = isEntryLevel ? 2 : 3;
+  const maxProjects = isEntryLevel ? 4 : 3;
 
   // 1. Core Profile Details & Fallbacks
   const name = data.name || (isDemoData ? 'John Doe' : '');
@@ -193,7 +197,7 @@ export default function BlueLineTemplate({ data, accentColor = '#1E5AA8', templa
 
   const projectsList = rawProjects
     .filter(proj => proj.repo_url && proj.repo_url.trim() !== '')
-    .slice(0, 3)
+    .slice(0, maxProjects)
     .map(proj => {
       let bList = proj.bullets || [];
       if (!Array.isArray(bList)) {
@@ -227,7 +231,7 @@ export default function BlueLineTemplate({ data, accentColor = '#1E5AA8', templa
         ]
       : [];
 
-  const experienceList = rawExperiences.slice(0, 3).map(exp => {
+  const experienceList = rawExperiences.slice(0, maxExperiences).map(exp => {
     let bList = exp.bullets || [];
     if (!Array.isArray(bList)) {
       bList = typeof bList === 'string' ? [bList] : [];
