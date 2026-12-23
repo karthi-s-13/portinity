@@ -15,13 +15,18 @@ load_dotenv()
 
 from config import settings
 
-# Database, OpenRouter (Embeddings + fallback) & Groq (Primary LLM) Settings
+# Database, Gemini (Primary Embeddings), Groq (Primary LLM) & OpenRouter (Fallback) Settings
 POSTGRES_URL = settings.DATABASE_URL
+GEMINI_API_KEY = settings.GEMINI_API_KEY
+GEMINI_BASE_URL = settings.GEMINI_BASE_URL
+GEMINI_EMBEDDING_DIMENSIONS = settings.GEMINI_EMBEDDING_DIMENSIONS
 OPENROUTER_API_KEY = settings.OPENROUTER_API_KEY
 OPENROUTER_BASE_URL = settings.OPENROUTER_BASE_URL
-EMBEDDING_MODEL = settings.OPENROUTER_EMBEDDING_MODEL
 GROQ_API_KEY = settings.GROQ_API_KEY
 GROQ_BASE_URL = settings.GROQ_BASE_URL
+
+EMBEDDING_PROVIDER = "gemini" if GEMINI_API_KEY else "openrouter"
+EMBEDDING_MODEL = settings.GEMINI_EMBEDDING_MODEL if GEMINI_API_KEY else settings.OPENROUTER_EMBEDDING_MODEL
 LLM_PROVIDER = "groq" if GROQ_API_KEY else "openrouter"
 LLM_MODEL = settings.GROQ_LLM_MODEL if GROQ_API_KEY else settings.OPENROUTER_LLM_MODEL
 
@@ -48,8 +53,8 @@ def release_db(conn):
     if db_pool and conn:
         db_pool.putconn(conn)
 
-# OpenRouter Client (used for embeddings — Groq has no /v1/embeddings endpoint)
-embedding_client = (
+# OpenRouter Client (fallback for embeddings & LLM when primary keys are unset)
+openrouter_client = (
     OpenAI(
         base_url=OPENROUTER_BASE_URL,
         api_key=OPENROUTER_API_KEY,
@@ -62,6 +67,16 @@ embedding_client = (
     else None
 )
 
+# Embedding Client (Gemini primary when GEMINI_API_KEY is set, otherwise OpenRouter fallback)
+embedding_client = (
+    OpenAI(
+        base_url=GEMINI_BASE_URL,
+        api_key=GEMINI_API_KEY,
+    )
+    if GEMINI_API_KEY
+    else openrouter_client
+)
+
 # LLM Client (Groq primary when GROQ_API_KEY is set, otherwise falls back to OpenRouter)
 llm_client = (
     OpenAI(
@@ -69,8 +84,20 @@ llm_client = (
         api_key=GROQ_API_KEY,
     )
     if GROQ_API_KEY
-    else embedding_client
+    else openrouter_client
 )
+
+
+def _embedding_request_kwargs(input_data, timeout: int) -> Dict[str, Any]:
+    kwargs: Dict[str, Any] = {
+        "model": EMBEDDING_MODEL,
+        "input": input_data,
+        "encoding_format": "float",
+        "timeout": timeout,
+    }
+    if EMBEDDING_PROVIDER == "gemini" and GEMINI_EMBEDDING_DIMENSIONS:
+        kwargs["dimensions"] = GEMINI_EMBEDDING_DIMENSIONS
+    return kwargs
 
 # Problem 10 Fix: In-memory Embedding Cache
 JD_EMBEDDING_CACHE: Dict[str, List[float]] = {}
@@ -98,24 +125,22 @@ def detect_embedding_dimension() -> int:
     if DETECTED_DIMENSION is not None:
         return DETECTED_DIMENSION
     
-    print("🔍 Confirming embedding vector dimension from OpenRouter...")
+    print(f"🔍 Confirming embedding vector dimension from {EMBEDDING_PROVIDER.upper()} ({EMBEDDING_MODEL})...")
     try:
         if embedding_client is None:
-            raise ValueError("OPENROUTER_API_KEY is not configured for embeddings.")
+            raise ValueError("Neither GEMINI_API_KEY nor OPENROUTER_API_KEY is configured for embeddings.")
         res = embedding_client.embeddings.create(
-            model=EMBEDDING_MODEL,
-            input="dimension_check",
-            encoding_format="float",
-            timeout=30
+            **_embedding_request_kwargs("dimension_check", timeout=30)
         )
         dim = len(res.data[0].embedding)
         DETECTED_DIMENSION = dim
         print(f"✅ Dynamic Embedding Dimension Confirmed: {dim}")
         return dim
     except Exception as e:
-        print(f"⚠️ Dimension detection failed ({e}). Defaulting to 1024.")
-        DETECTED_DIMENSION = 1024
-        return 1024
+        print(f"⚠️ Dimension detection failed ({e}).")
+        if EMBEDDING_PROVIDER == "gemini" and GEMINI_EMBEDDING_DIMENSIONS:
+            return GEMINI_EMBEDDING_DIMENSIONS
+        raise
 
 # Problem 13 Fix: Redesigned Flexible Database Schema
 def init_pgvector_db():
@@ -211,12 +236,9 @@ def generate_embeddings_batch(texts: List[str]) -> List[List[float]]:
     @retry_with_backoff
     def _call():
         if embedding_client is None:
-            raise ValueError("OPENROUTER_API_KEY is required for embeddings (Groq does not support /v1/embeddings).")
+            raise ValueError("Neither GEMINI_API_KEY nor OPENROUTER_API_KEY is configured for embeddings.")
         res = embedding_client.embeddings.create(
-            model=EMBEDDING_MODEL,
-            input=texts,
-            encoding_format="float",
-            timeout=60
+            **_embedding_request_kwargs(texts, timeout=60)
         )
         return [item.embedding for item in res.data]
     
