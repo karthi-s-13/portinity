@@ -15,12 +15,15 @@ load_dotenv()
 
 from config import settings
 
-# Database & OpenRouter Settings
+# Database, OpenRouter (Embeddings + fallback) & Groq (Primary LLM) Settings
 POSTGRES_URL = settings.DATABASE_URL
 OPENROUTER_API_KEY = settings.OPENROUTER_API_KEY
 OPENROUTER_BASE_URL = settings.OPENROUTER_BASE_URL
 EMBEDDING_MODEL = settings.OPENROUTER_EMBEDDING_MODEL
-LLM_MODEL = settings.OPENROUTER_LLM_MODEL
+GROQ_API_KEY = settings.GROQ_API_KEY
+GROQ_BASE_URL = settings.GROQ_BASE_URL
+LLM_PROVIDER = "groq" if GROQ_API_KEY else "openrouter"
+LLM_MODEL = settings.GROQ_LLM_MODEL if GROQ_API_KEY else settings.OPENROUTER_LLM_MODEL
 
 # Problem 11 Fix: Connection Pool
 db_pool = None
@@ -45,14 +48,28 @@ def release_db(conn):
     if db_pool and conn:
         db_pool.putconn(conn)
 
-# OpenRouter Client
-client = OpenAI(
-    base_url=OPENROUTER_BASE_URL,
-    api_key=OPENROUTER_API_KEY,
-    default_headers={
-        "HTTP-Referer": "https://portinity.app",
-        "X-Title": "Portinity AI Resume RAG",
-    }
+# OpenRouter Client (used for embeddings — Groq has no /v1/embeddings endpoint)
+embedding_client = (
+    OpenAI(
+        base_url=OPENROUTER_BASE_URL,
+        api_key=OPENROUTER_API_KEY,
+        default_headers={
+            "HTTP-Referer": "https://portinity.app",
+            "X-Title": "Portinity AI Resume RAG",
+        },
+    )
+    if OPENROUTER_API_KEY
+    else None
+)
+
+# LLM Client (Groq primary when GROQ_API_KEY is set, otherwise falls back to OpenRouter)
+llm_client = (
+    OpenAI(
+        base_url=GROQ_BASE_URL,
+        api_key=GROQ_API_KEY,
+    )
+    if GROQ_API_KEY
+    else embedding_client
 )
 
 # Problem 10 Fix: In-memory Embedding Cache
@@ -83,7 +100,9 @@ def detect_embedding_dimension() -> int:
     
     print("🔍 Confirming embedding vector dimension from OpenRouter...")
     try:
-        res = client.embeddings.create(
+        if embedding_client is None:
+            raise ValueError("OPENROUTER_API_KEY is not configured for embeddings.")
+        res = embedding_client.embeddings.create(
             model=EMBEDDING_MODEL,
             input="dimension_check",
             encoding_format="float",
@@ -191,7 +210,9 @@ def generate_embeddings_batch(texts: List[str]) -> List[List[float]]:
     
     @retry_with_backoff
     def _call():
-        res = client.embeddings.create(
+        if embedding_client is None:
+            raise ValueError("OPENROUTER_API_KEY is required for embeddings (Groq does not support /v1/embeddings).")
+        res = embedding_client.embeddings.create(
             model=EMBEDDING_MODEL,
             input=texts,
             encoding_format="float",
@@ -462,17 +483,22 @@ STRICT COUNT & LENGTH CONSTRAINTS FOR THIS TARGET ROLE ({experience_level or "Ge
 
     @retry_with_backoff
     def _call_llm():
-        response = client.chat.completions.create(
-            model=LLM_MODEL,
-            messages=[
+        if llm_client is None:
+            raise ValueError("Neither GROQ_API_KEY nor OPENROUTER_API_KEY is configured.")
+        request_kwargs = {
+            "model": LLM_MODEL,
+            "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt}
             ],
-            temperature=0.2,
-            timeout=60
-        )
+            "temperature": 0.2,
+            "timeout": 60,
+        }
+        if LLM_PROVIDER == "groq":
+            request_kwargs["extra_body"] = {"reasoning_format": "hidden"}
+        response = llm_client.chat.completions.create(**request_kwargs)
         if not response or not hasattr(response, 'choices') or not response.choices:
-            raise ValueError(f"Empty or invalid response from OpenRouter: {response}")
+            raise ValueError(f"Empty or invalid response from {LLM_PROVIDER}: {response}")
         
         choice = response.choices[0]
         if not choice or not hasattr(choice, 'message') or not choice.message:
@@ -484,7 +510,7 @@ STRICT COUNT & LENGTH CONSTRAINTS FOR THIS TARGET ROLE ({experience_level or "Ge
             
         return content
 
-    print("🚀 Invoking Nemotron LLM for JSON Resume generation...")
+    print(f"🚀 Invoking {LLM_PROVIDER.upper()} ({LLM_MODEL}) for JSON Resume generation...")
     raw_llm_json = _call_llm()
     
     # Extract JSON block
