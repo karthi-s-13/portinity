@@ -495,13 +495,37 @@ RETRIEVED CANDIDATE DATA:
 {structured_context}
 
 STRICT COUNT & LENGTH CONSTRAINTS FOR THIS TARGET ROLE ({experience_level or "General"}):
-- Work Experience: Output a MAXIMUM of {exp_limit} experience items. For each experience, you MUST write exactly {exp_bullets} bullet points.
-- Projects: Output a MAXIMUM of {proj_limit} project items. For each project, you MUST write exactly {proj_bullets} bullet points.
+- Work Experience: Output a MAXIMUM of {exp_limit} experience items. For each experience, you MUST write {exp_bullets} bullet points.
+- Projects: Output a MAXIMUM of {proj_limit} project items. For each project, you MUST write {proj_bullets} bullet points.
 """
     if template_instructions:
         user_prompt += f"\nTEMPLATE DESIGN GUIDELINES (Enforce these structural constraints):\n{template_instructions}\n"
     if constraints_text:
         user_prompt += f"\nCRITICAL CONSTRAINTS FOR THIS SPECIFIC GENERATION:\n{constraints_text}\n"
+
+    def _parse_llm_json(raw_text: str) -> Dict[str, Any]:
+        stripped = (raw_text or "").strip()
+        candidates = [stripped]
+        fence_match = re.search(r'```(?:json)?\s*(.*?)\s*```', stripped, re.DOTALL | re.IGNORECASE)
+        if fence_match:
+            candidates.insert(0, fence_match.group(1).strip())
+        first_brace = stripped.find("{")
+        last_brace = stripped.rfind("}")
+        if first_brace != -1 and last_brace > first_brace:
+            candidates.append(stripped[first_brace:last_brace + 1])
+
+        last_err = None
+        for candidate in candidates:
+            if not candidate:
+                continue
+            try:
+                parsed = json.loads(candidate)
+                if isinstance(parsed, dict) and parsed:
+                    return parsed
+                last_err = ValueError("LLM returned empty or non-object JSON.")
+            except Exception as e:
+                last_err = e
+        raise ValueError(f"Failed to parse valid resume JSON from {LLM_PROVIDER} ({LLM_MODEL}): {last_err}")
 
     @retry_with_backoff
     def _call_llm():
@@ -517,7 +541,12 @@ STRICT COUNT & LENGTH CONSTRAINTS FOR THIS TARGET ROLE ({experience_level or "Ge
             "timeout": 60,
         }
         if LLM_PROVIDER == "groq":
-            request_kwargs["extra_body"] = {"reasoning_format": "hidden"}
+            request_kwargs["max_completion_tokens"] = 8192
+            request_kwargs["response_format"] = {"type": "json_object"}
+            request_kwargs["extra_body"] = {
+                "reasoning_format": "hidden",
+                "reasoning_effort": "low",
+            }
         response = llm_client.chat.completions.create(**request_kwargs)
         if not response or not hasattr(response, 'choices') or not response.choices:
             raise ValueError(f"Empty or invalid response from {LLM_PROVIDER}: {response}")
@@ -527,23 +556,14 @@ STRICT COUNT & LENGTH CONSTRAINTS FOR THIS TARGET ROLE ({experience_level or "Ge
             raise ValueError("Choice has no message.")
             
         content = choice.message.content
-        if content is None:
-            raise ValueError("Message content is None.")
-            
-        return content
+        if not content or not content.strip():
+            raise ValueError(f"Empty message content from {LLM_PROVIDER} (finish_reason={choice.finish_reason}).")
+
+        print(f"🧾 LLM response: provider={LLM_PROVIDER} model={LLM_MODEL} finish_reason={choice.finish_reason} chars={len(content)}")
+        return _parse_llm_json(content)
 
     print(f"🚀 Invoking {LLM_PROVIDER.upper()} ({LLM_MODEL}) for JSON Resume generation...")
-    raw_llm_json = _call_llm()
-    
-    # Extract JSON block
-    match = re.search(r'```(?:json)?\s*(.*?)\s*```', raw_llm_json, re.DOTALL | re.IGNORECASE)
-    clean_json_str = match.group(1) if match else raw_llm_json.strip()
-    
-    try:
-        parsed_json = json.loads(clean_json_str)
-    except Exception as e:
-        print(f"⚠️ JSON parse fallback ({e}). Using raw string context.")
-        parsed_json = {}
+    parsed_json = _call_llm()
 
     # Merge static info as defaults so header fields are always present
     final_data = {**static_user_info, **parsed_json, "experience_level": experience_level or ""}

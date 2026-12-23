@@ -154,7 +154,11 @@ export function getActiveResumeSections(data) {
   }
 
   // 4. Technical Skills (Compulsory)
-  if (data.skills) {
+  const hasSkills =
+    (Array.isArray(data.skills) && data.skills.length > 0) ||
+    (data.skills && typeof data.skills === 'object' && Object.keys(data.skills).length > 0) ||
+    (typeof data.skills === 'string' && data.skills.trim() !== '');
+  if (hasSkills) {
     sections.push({ key: 'skills', title: 'TECHNICAL SKILLS', items: data.skills, type: 'skills' });
   }
 

@@ -77,4 +77,4 @@ STRICT JSON SCHEMA:
   ]
 }
 
-Output ONLY valid JSON inside a ```json code block.
+Output ONLY valid JSON matching the schema above (no markdown code fences or extra commentary).
